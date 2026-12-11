@@ -34,7 +34,6 @@ Item {
     }
     onFileChanged: reload()
     onLoadFailed: {
-      // Missing config on first run: keep defaults cleanly without error spam.
       root.config = Model.defaultConfig()
       root.configRevision++
     }
@@ -63,21 +62,27 @@ Item {
     saveConfig(next)
   }
 
-  function cycleCornerSize(delta) {
+  function setCornerSize(px) {
     var next = cloneConfig()
-    next.cornerSize = Model.cycleInList(Model.CORNER_SIZES, next.cornerSize, delta || 1)
+    next.cornerSize = px
     saveConfig(next)
   }
 
-  function cycleHintMode(delta) {
+  function setHintMode(mode) {
     var next = cloneConfig()
-    next.hintMode = Model.cycleInList(Model.HINT_MODES, next.hintMode, delta || 1)
+    next.hintMode = mode
     saveConfig(next)
   }
 
-  function cycleHoverDelay(delta) {
+  function setHoverDelay(ms) {
     var next = cloneConfig()
-    next.hoverDelayMs = Model.cycleInList(Model.HOVER_DELAYS, next.hoverDelayMs, delta || 1)
+    next.hoverDelayMs = ms
+    saveConfig(next)
+  }
+
+  function setScrollCooldown(ms) {
+    var next = cloneConfig()
+    next.scrollCooldownMs = ms
     saveConfig(next)
   }
 
@@ -93,6 +98,12 @@ Item {
     saveConfig(next)
   }
 
+  function toggleAvoidBar() {
+    var next = cloneConfig()
+    next.avoidBar = !next.avoidBar
+    saveConfig(next)
+  }
+
   function toggleZoneActive(zoneId) {
     var next = cloneConfig()
     if (!next.zones[zoneId]) return
@@ -100,10 +111,25 @@ Item {
     saveConfig(next)
   }
 
+  function toggleZoneRequireShift(zoneId) {
+    var next = cloneConfig()
+    if (!next.zones[zoneId]) return
+    next.zones[zoneId].requireShift = !next.zones[zoneId].requireShift
+    saveConfig(next)
+  }
+
+  function setZoneAction(zoneId, triggerKey, actionId) {
+    var next = cloneConfig()
+    if (!next.zones[zoneId]) return
+    next.zones[zoneId][triggerKey] = actionId
+    saveConfig(next)
+  }
+
   function cycleZoneAction(zoneId, triggerKey, delta) {
     var next = cloneConfig()
     if (!next.zones[zoneId]) return
-    var list = triggerKey === "scroll" ? Model.SCROLL_ACTIONS : Model.TRIGGER_ACTIONS
+    var isScroll = triggerKey === "scroll" || triggerKey === "ctrlScroll"
+    var list = isScroll ? Model.SCROLL_ACTIONS : Model.TRIGGER_ACTIONS
     next.zones[zoneId][triggerKey] = Model.cycleInList(list, next.zones[zoneId][triggerKey], delta || 1)
     saveConfig(next)
   }
@@ -136,11 +162,9 @@ Item {
           : "hl.dsp.focus({ workspace = \"r-1\" })")
         break
       case "volume":
-        // Scroll up (dir = -1) raises volume, scroll down (dir = +1) lowers volume
         Util.execArgv(["omarchy-audio-output-volume", forward ? "lower" : "raise"])
         break
       case "brightness":
-        // Scroll up (dir = -1) increases brightness, scroll down (dir = +1) decreases brightness
         Util.execArgv(["omarchy-brightness-display", forward ? "5%-" : "+5%"])
         break
       case "media-track":
@@ -235,7 +259,6 @@ Item {
     }
   }
 
-  // CLI IPC control: omarchy-shell hardik88t.hotcorners <toggle|on|off|status>
   IpcHandler {
     target: "hardik88t.hotcorners"
 
@@ -258,12 +281,12 @@ Item {
       return JSON.stringify({
         active: root.hotCornersActive,
         enabledZones: root.enabledZonesCount,
+        avoidBar: !!root.config.avoidBar,
         configPath: root.configPath
       })
     }
   }
 
-  // Instantiate all 6 zones across every connected screen
   Variants {
     model: Quickshell.screens
 

@@ -2,21 +2,20 @@
   "schemaVersion": 1,
   "id": "hardik88t.hotcorners",
   "name": "Hot Corners",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "hardik88t",
-  "description": "Mouse scroll, click, and hover actions in screen corners and edges for Omarchy",
+  "description": "Mouse scroll, click, Ctrl+, Shift-lock, and hover actions in true screen corners and edges for Omarchy",
   "kinds": [
     "service",
     "bar-widget"
   ],
-  "keepLoaded": true,
   "entryPoints": {
     "service": "Service.qml",
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
     "displayName": "Hot Corners",
-    "description": "Configure mouse scroll, click, and hover actions in screen corners and edges",
+    "description": "Configure mouse scroll, click, Ctrl+, Shift-lock, and hover actions in screen corners and edges",
     "category": "Tools",
     "allowMultiple": false,
     "defaultSection": "right"

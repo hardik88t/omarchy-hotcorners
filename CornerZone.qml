@@ -5,9 +5,9 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 
-// Invisible overlay hitbox anchored to one screen corner or edge.
-// Reacts to scroll wheel, left/right/middle click, and optional hover dwell,
-// with subtle theme-matched visual hints and zero idle timers.
+// Invisible overlay hitbox anchored to a true screen corner or edge.
+// Supports Normal + Ctrl+ mouse scroll/clicks, hover dwell, and per-zone
+// Shift-Lock guard (requires Shift held for both normal and Ctrl+ actions).
 PanelWindow {
   id: zoneWindow
 
@@ -19,6 +19,8 @@ PanelWindow {
   readonly property var zoneCfg: cfg && cfg.zones && cfg.zones[zoneId] ? cfg.zones[zoneId] : null
   readonly property bool masterActive: !!cfg && !!cfg.active
   readonly property bool zoneActive: !!zoneCfg && !!zoneCfg.active
+  readonly property bool requireShift: !!zoneCfg && !!zoneCfg.requireShift
+  readonly property bool avoidBar: !!cfg && !!cfg.avoidBar
 
   readonly property var monitor: Hyprland.monitorFor(screen)
   readonly property var reserved: monitor && monitor.lastIpcObject && monitor.lastIpcObject.reserved
@@ -38,7 +40,7 @@ PanelWindow {
     return false
   }
 
-  readonly property int cornerSize: cfg ? cfg.cornerSize : 32
+  readonly property int cornerSize: cfg ? cfg.cornerSize : 24
   readonly property int edgeLength: cfg ? cfg.edgeLength : 220
   readonly property int edgeThickness: cfg ? cfg.edgeThickness : 12
   readonly property string hintMode: cfg ? cfg.hintMode : "hover"
@@ -69,21 +71,29 @@ PanelWindow {
     right: isRight
   }
 
+  // True physical screen corners by default (margins: 0).
+  // Users can opt into `avoidBar` in Settings if they prefer corners offset below the bar.
   margins {
-    top: isTop ? reserved[1] : 0
-    bottom: isBottom ? reserved[3] : 0
-    left: isLeft ? reserved[0] : 0
-    right: isRight ? reserved[2] : 0
+    top: (avoidBar && isTop) ? reserved[1] : 0
+    bottom: (avoidBar && isBottom) ? reserved[3] : 0
+    left: (avoidBar && isLeft) ? reserved[0] : 0
+    right: (avoidBar && isRight) ? reserved[2] : 0
   }
 
   property real wheelAccumulator: 0
   property double lastScrollMs: 0
   property bool hoverTriggered: false
+  property bool lastShiftHeld: false
   property bool flashActive: false
 
   function triggerFlash() {
     flashActive = true
     flashTimer.restart()
+  }
+
+  function shiftSatisfied(modifiers) {
+    if (!requireShift) return true
+    return (modifiers & Qt.ShiftModifier) !== 0
   }
 
   Timer {
@@ -99,6 +109,7 @@ PanelWindow {
     repeat: false
     onTriggered: {
       if (!mouseArea.containsMouse || !zoneWindow.service || !zoneWindow.zoneCfg) return
+      if (zoneWindow.requireShift && !zoneWindow.lastShiftHeld) return
       var action = zoneWindow.zoneCfg.hover
       if (action && action !== "none") {
         zoneWindow.hoverTriggered = true
@@ -114,6 +125,10 @@ PanelWindow {
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
 
+    onPositionChanged: function(mouse) {
+      zoneWindow.lastShiftHeld = (mouse.modifiers & Qt.ShiftModifier) !== 0
+    }
+
     onContainsMouseChanged: {
       if (containsMouse) {
         zoneWindow.hoverTriggered = false
@@ -124,16 +139,24 @@ PanelWindow {
       } else {
         hoverTimer.stop()
         zoneWindow.hoverTriggered = false
+        zoneWindow.lastShiftHeld = false
       }
     }
 
     onClicked: function(mouse) {
       if (!zoneWindow.service || !zoneWindow.zoneCfg) return
       hoverTimer.stop()
+      if (!zoneWindow.shiftSatisfied(mouse.modifiers)) return
+
+      var hasCtrl = (mouse.modifiers & Qt.ControlModifier) !== 0
       var action = "none"
-      if (mouse.button === Qt.LeftButton) action = zoneWindow.zoneCfg.click
-      else if (mouse.button === Qt.RightButton) action = zoneWindow.zoneCfg.rightClick
-      else if (mouse.button === Qt.MiddleButton) action = zoneWindow.zoneCfg.middleClick
+      if (mouse.button === Qt.LeftButton) {
+        action = hasCtrl ? zoneWindow.zoneCfg.ctrlClick : zoneWindow.zoneCfg.click
+      } else if (mouse.button === Qt.RightButton) {
+        action = hasCtrl ? zoneWindow.zoneCfg.ctrlRightClick : zoneWindow.zoneCfg.rightClick
+      } else if (mouse.button === Qt.MiddleButton) {
+        action = hasCtrl ? zoneWindow.zoneCfg.ctrlMiddleClick : zoneWindow.zoneCfg.middleClick
+      }
 
       if (action && action !== "none") {
         zoneWindow.triggerFlash()
@@ -143,7 +166,10 @@ PanelWindow {
 
     onWheel: function(wheel) {
       if (!zoneWindow.service || !zoneWindow.zoneCfg) return
-      var action = zoneWindow.zoneCfg.scroll
+      if (!zoneWindow.shiftSatisfied(wheel.modifiers)) return
+
+      var hasCtrl = (wheel.modifiers & Qt.ControlModifier) !== 0
+      var action = hasCtrl ? zoneWindow.zoneCfg.ctrlScroll : zoneWindow.zoneCfg.scroll
       if (!action || action === "none") return
 
       var rawDelta = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x
@@ -157,7 +183,6 @@ PanelWindow {
       if (now - zoneWindow.lastScrollMs < zoneWindow.scrollCooldownMs) return
       zoneWindow.lastScrollMs = now
 
-      // Standard convention: wheel down (delta < 0) = forward (+1), wheel up (delta > 0) = backward (-1)
       var dir = stepped.steps > 0 ? -1 : 1
       if (zoneWindow.invertScroll) dir = -dir
 
@@ -167,14 +192,14 @@ PanelWindow {
     }
   }
 
-  // Subtle corner/edge visual indicator (shown on hover, always, or flash on trigger)
+  // Subtle corner/edge visual indicator
   Item {
     anchors.fill: parent
     readonly property real targetOpacity: {
       if (zoneWindow.flashActive) return 0.92
       if (zoneWindow.hintMode === "off") return 0.0
-      if (mouseArea.containsMouse) return 0.65
-      if (zoneWindow.hintMode === "always") return 0.22
+      if (mouseArea.containsMouse) return zoneWindow.requireShift && !zoneWindow.lastShiftHeld ? 0.30 : 0.72
+      if (zoneWindow.hintMode === "always") return 0.24
       return 0.0
     }
     opacity: targetOpacity
@@ -182,7 +207,6 @@ PanelWindow {
       NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic }
     }
 
-    // Edge pill indicator for left-edge / right-edge
     Rectangle {
       visible: zoneWindow.isEdge
       width: 4
@@ -196,10 +220,9 @@ PanelWindow {
       anchors.rightMargin: zoneWindow.isRight ? 2 : 0
     }
 
-    // L-shaped corner accent for the 4 corners
     Rectangle {
       visible: !zoneWindow.isEdge
-      width: Math.min(parent.width * 0.6, 18)
+      width: Math.min(parent.width * 0.65, 16)
       height: 3
       radius: 1.5
       color: Commons.Color.accent
@@ -207,20 +230,20 @@ PanelWindow {
       anchors.bottom: zoneWindow.isBottom ? parent.bottom : undefined
       anchors.left: zoneWindow.isLeft ? parent.left : undefined
       anchors.right: zoneWindow.isRight ? parent.right : undefined
-      anchors.margins: 2
+      anchors.margins: 1
     }
 
     Rectangle {
       visible: !zoneWindow.isEdge
       width: 3
-      height: Math.min(parent.height * 0.6, 18)
+      height: Math.min(parent.height * 0.65, 16)
       radius: 1.5
       color: Commons.Color.accent
       anchors.top: zoneWindow.isTop ? parent.top : undefined
       anchors.bottom: zoneWindow.isBottom ? parent.bottom : undefined
       anchors.left: zoneWindow.isLeft ? parent.left : undefined
       anchors.right: zoneWindow.isRight ? parent.right : undefined
-      anchors.margins: 2
+      anchors.margins: 1
     }
   }
 }
